@@ -180,3 +180,21 @@ def split_fingerprint(train, validation):
         digest.update(name.encode())
         digest.update(frame.sort_values("Path")[["Path", "ClassId"]].to_csv(index=False).encode())
     return digest.hexdigest()[:16]
+
+
+# ---------------------------------------------------------------------------
+# Added: quick summary helper (read-only, does not change any data).
+
+def class_distribution(metadata):
+    """Images per class as a table: ClassId, name, count, percent (sorted by ClassId)."""
+    from .config import CLASS_NAMES
+
+    counts = metadata["ClassId"].value_counts().reindex(range(NUM_CLASSES), fill_value=0)
+    table = pd.DataFrame({
+        "ClassId": counts.index.astype(int),
+        "name": [CLASS_NAMES[i] for i in counts.index],
+        "count": counts.to_numpy(),
+    })
+    total = table["count"].sum()
+    table["percent"] = (100 * table["count"] / total).round(2) if total else 0.0
+    return table

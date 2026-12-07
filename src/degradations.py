@@ -118,3 +118,52 @@ def apply_condition(image, condition, image_id, seed=RANDOM_SEED):
     token = hashlib.sha256(f"{seed}:{identity}".encode()).digest()
     image_seed = int.from_bytes(token[:8], "little")
     return add_noise(image, seed=image_seed, **DEGRADATION_PARAMS[condition])
+
+
+# ---------------------------------------------------------------------------
+# Added: extra OPTIONAL helpers. None of these are part of CONDITIONS or
+# apply_condition, so existing experiments are unchanged. Like the functions
+# above, they accept uint8 [0,255] or float [0,1] images and keep dtype/shape.
+
+def adjust_contrast(image, factor=0.5):
+    """Scale contrast around mid-grey: factor < 1 = flatter (foggy), > 1 = punchier."""
+    if not np.isfinite(factor) or factor < 0:
+        raise ValueError("factor must be finite and nonnegative.")
+    image = np.asarray(image)
+    return _restore((_normalized(image) - 0.5) * factor + 0.5, image)
+
+
+def add_salt_and_pepper(image, amount=0.02, seed=None):
+    """Set a fraction `amount` of pixels to pure black or white (dead-pixel style noise)."""
+    if not np.isfinite(amount) or not 0 <= amount <= 1:
+        raise ValueError("amount must be finite and between 0 and 1.")
+    image = np.asarray(image)
+    values = _normalized(image)
+    rng = np.random.default_rng(seed)
+    hit = rng.random(values.shape[:2]) < amount
+    salt = rng.random(values.shape[:2]) < 0.5
+    values[hit & salt] = 1.0
+    values[hit & ~salt] = 0.0
+    return _restore(values, image)
+
+
+def apply_clahe(image, clip_limit=2.0, tile_grid_size=4):
+    """Optional CLAHE (local histogram equalization); RGB uses YCrCb luminance only.
+
+    A gentler alternative to equalize_histogram for dark images. tile_grid_size
+    is the number of tiles per side (4 suits 32x32 images).
+    """
+    if not np.isfinite(clip_limit) or clip_limit <= 0:
+        raise ValueError("clip_limit must be finite and positive.")
+    if isinstance(tile_grid_size, bool) or not isinstance(tile_grid_size, (int, np.integer)) or tile_grid_size < 1:
+        raise ValueError("tile_grid_size must be a positive integer.")
+    image = np.asarray(image)
+    values = np.rint(_normalized(image) * 255).astype(np.uint8)
+    clahe = cv2.createCLAHE(clipLimit=float(clip_limit), tileGridSize=(int(tile_grid_size),) * 2)
+    if values.ndim == 2:
+        result = clahe.apply(values)
+    else:
+        ycrcb = cv2.cvtColor(values, cv2.COLOR_RGB2YCrCb)
+        ycrcb[..., 0] = clahe.apply(np.ascontiguousarray(ycrcb[..., 0]))
+        result = cv2.cvtColor(ycrcb, cv2.COLOR_YCrCb2RGB)
+    return _restore(result.astype(np.float64) / 255, image)
